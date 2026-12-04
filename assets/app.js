@@ -1,4 +1,13 @@
 document.addEventListener('DOMContentLoaded', () => {
+    const fetchWithTimeout = (url, options = {}, timeoutMs = 10000) => {
+        if (typeof AbortController === 'undefined') {
+            return fetch(url, options);
+        }
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        return fetch(url, { ...options, signal: controller.signal })
+            .finally(() => clearTimeout(timer));
+    };
 
     // Интерактивная карусель «Активное голосование» на главной (колёсико мыши, стрелки, точки)
     const homeCarousel = document.getElementById('homeVoteCarousel');
@@ -10,7 +19,7 @@ document.addEventListener('DOMContentLoaded', () => {
             slides = [];
         }
 
-        if (slides.length > 1) {
+        if (Array.isArray(slides) && slides.length > 1) {
             const activeDot = homeCarousel.querySelector('.carousel-dot.is-active');
             let curIdx = activeDot ? Number(activeDot.dataset.slideIdx || 0) : 0;
 
@@ -24,14 +33,13 @@ document.addEventListener('DOMContentLoaded', () => {
             const pctEl = document.getElementById('homeVotePct');
             const barEl = document.getElementById('homeVoteBar');
             const btnEl = document.getElementById('homeVoteBtn');
-            const posterBtnEl = document.getElementById('homePosterBtn');
             const dateEl = document.getElementById('homeVoteDate');
             const dots = homeCarousel.querySelectorAll('.carousel-dot[data-slide-idx]');
             const prevBtn = document.getElementById('homeVotePrev');
             const nextBtn = document.getElementById('homeVoteNext');
 
             const showSlide = (nextIdx) => {
-                curIdx = (nextIdx + slides.length) % slides.length;
+                curIdx = ((nextIdx % slides.length) + slides.length) % slides.length;
                 const s = slides[curIdx];
                 if (!s) return;
                 if (photoEl) { photoEl.src = s.photo; photoEl.alt = s.title; }
@@ -47,15 +55,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (pctEl) pctEl.textContent = `${s.pct}%`;
                 if (barEl) barEl.style.width = `${s.pct}%`;
                 if (btnEl) btnEl.href = s.url;
-                if (posterBtnEl) posterBtnEl.href = 'poster.php?survey=' + encodeURIComponent(s.id);
                 if (dateEl) dateEl.textContent = `Срок: до ${s.ends_at}`;
                 dots.forEach((d, idx) => d.classList.toggle('is-active', idx === curIdx));
             };
 
             dots.forEach(dot => {
                 dot.addEventListener('click', () => {
-                    const idx = Number(dot.dataset.slideIdx || 0);
-                    showSlide(idx);
+                    showSlide(Number(dot.dataset.slideIdx || 0));
                 });
             });
 
@@ -64,19 +70,22 @@ document.addEventListener('DOMContentLoaded', () => {
 
             let lastWheelAt = 0;
             homeCarousel.addEventListener('wheel', (e) => {
-                const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+                const scale = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? 400 : 1);
+                const dx = (e.deltaX || 0) * scale;
+                const dy = (e.deltaY || 0) * scale;
+                const delta = Math.abs(dx) > Math.abs(dy) ? dx : dy;
                 if (Math.abs(delta) < 6) return;
                 e.preventDefault();
                 const now = Date.now();
-                if (now - lastWheelAt < 250) return;
+                if (now - lastWheelAt < 220) return;
                 lastWheelAt = now;
                 showSlide(delta > 0 ? curIdx + 1 : curIdx - 1);
             }, { passive: false });
         }
     }
 
-
     // Живая погода в Якутске (Open-Meteo, координаты 62.0355, 129.6755)
+    const weatherCardEl = document.getElementById('yktWeatherCard');
     const weatherTempEl = document.getElementById('yktWeatherTemp');
     const weatherDescEl = document.getElementById('yktWeatherDesc');
     const weatherIconEl = document.getElementById('yktWeatherIcon');
@@ -105,47 +114,70 @@ document.addEventListener('DOMContentLoaded', () => {
         if (weatherDescEl) weatherDescEl.textContent = `Якутск • ${info.text}`;
     };
 
-    if (weatherTempEl) {
+    const loadYakutskWeather = (forceRefresh = false) => {
+        if (!weatherTempEl) return;
         const cacheKey = 'ykt_weather_cache_v1';
         let usedFreshCache = false;
-        try {
-            const raw = localStorage.getItem(cacheKey);
-            if (raw) {
-                const parsed = JSON.parse(raw);
-                if (parsed && typeof parsed.temp === 'number') {
-                    renderYakutskWeather(parsed.temp, parsed.code);
-                    if (Date.now() - (parsed.ts || 0) < 15 * 60 * 1000) {
-                        usedFreshCache = true;
+
+        if (!forceRefresh) {
+            try {
+                const raw = localStorage.getItem(cacheKey);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && typeof parsed.temp === 'number') {
+                        renderYakutskWeather(parsed.temp, parsed.code);
+                        if (Date.now() - (parsed.ts || 0) < 15 * 60 * 1000) {
+                            usedFreshCache = true;
+                        }
                     }
                 }
-            }
-        } catch (e) {}
+            } catch (e) {}
+        }
 
-        if (!usedFreshCache) {
-            fetch('https://api.open-meteo.com/v1/forecast?latitude=62.0355&longitude=129.6755&current=temperature_2m,weather_code&timezone=Asia%2FYakutsk')
-                .then(r => r.ok ? r.json() : Promise.reject(new Error('Weather HTTP error')))
-                .then(data => {
-                    const cur = data && data.current;
-                    if (cur && typeof cur.temperature_2m === 'number') {
-                        renderYakutskWeather(cur.temperature_2m, cur.weather_code);
-                        try {
-                            localStorage.setItem(cacheKey, JSON.stringify({
-                                temp: cur.temperature_2m,
-                                code: cur.weather_code,
-                                ts: Date.now()
-                            }));
-                        } catch (e) {}
-                    }
-                })
-                .catch(() => {
-                    if (weatherTempEl.textContent === '...°C') {
-                        weatherTempEl.textContent = '— °C';
-                        if (weatherDescEl) weatherDescEl.textContent = 'Якутск';
-                    }
-                });
+        if (usedFreshCache) return;
+
+        if (forceRefresh && weatherDescEl) {
+            weatherDescEl.textContent = 'Якутск • обновление...';
+        }
+
+        fetchWithTimeout(
+            'https://api.open-meteo.com/v1/forecast?latitude=62.0355&longitude=129.6755&current=temperature_2m,weather_code&timezone=Asia%2FYakutsk',
+            {},
+            8000
+        )
+            .then(r => r.ok ? r.json() : Promise.reject(new Error('Weather HTTP ' + r.status)))
+            .then(data => {
+                const cur = data && data.current;
+                if (cur && typeof cur.temperature_2m === 'number') {
+                    renderYakutskWeather(cur.temperature_2m, cur.weather_code);
+                    try {
+                        localStorage.setItem(cacheKey, JSON.stringify({
+                            temp: cur.temperature_2m,
+                            code: cur.weather_code,
+                            ts: Date.now()
+                        }));
+                    } catch (e) {}
+                } else {
+                    throw new Error('Bad weather payload');
+                }
+            })
+            .catch(() => {
+                if (weatherTempEl.textContent === '...°C' || forceRefresh) {
+                    weatherTempEl.textContent = '— °C';
+                    if (weatherDescEl) weatherDescEl.textContent = 'Якутск • нет связи';
+                }
+            });
+    };
+
+    if (weatherTempEl) {
+        loadYakutskWeather(false);
+        if (weatherCardEl) {
+            weatherCardEl.style.cursor = 'pointer';
+            weatherCardEl.addEventListener('click', () => loadYakutskWeather(true));
         }
     }
 
+    // Размер шрифта и тема
     const fsButtons = document.querySelectorAll('.fs-btn');
     const fsLabels = { '1': 'А', '2': 'А+', '3': 'А++' };
 
@@ -161,8 +193,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    const savedFs = localStorage.getItem('yakutsk_fs_level') || '1';
-    applyFontLevel(savedFs);
+    applyFontLevel(localStorage.getItem('yakutsk_fs_level') || '1');
 
     fsButtons.forEach(btn => {
         btn.addEventListener('click', () => {
@@ -174,6 +205,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const btnTheme = document.getElementById('btnTheme');
     const btnThemeQuick = document.getElementById('btnThemeQuick');
+    const themeListeners = [];
 
     const applyTheme = (isLight) => {
         document.body.classList.toggle('light-theme', Boolean(isLight));
@@ -185,11 +217,12 @@ document.addEventListener('DOMContentLoaded', () => {
         if (btnThemeQuick) {
             btnThemeQuick.textContent = isLight ? '☀️ Светлая' : '🌙 Тёмная';
         }
+        themeListeners.forEach(fn => {
+            try { fn(Boolean(isLight)); } catch (e) {}
+        });
     };
 
-    const savedLight = localStorage.getItem('yakutsk_light_theme') === '1';
-    applyTheme(savedLight);
-
+    applyTheme(localStorage.getItem('yakutsk_light_theme') === '1');
     const isLightMode = () => document.body.classList.contains('light-theme');
 
     const toggleTheme = () => {
@@ -202,14 +235,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (btnThemeQuick) btnThemeQuick.addEventListener('click', toggleTheme);
 
     window.addEventListener('storage', (e) => {
-        if (e.key === 'yakutsk_light_theme') {
-            applyTheme(e.newValue === '1');
-        }
-        if (e.key === 'yakutsk_fs_level' && e.newValue) {
-            applyFontLevel(e.newValue);
-        }
+        if (e.key === 'yakutsk_light_theme') applyTheme(e.newValue === '1');
+        if (e.key === 'yakutsk_fs_level' && e.newValue) applyFontLevel(e.newValue);
     });
 
+    // Пресет модератора и маска телефона
     const fillModPresetBtn = document.getElementById('fillModPresetBtn');
     if (fillModPresetBtn) {
         fillModPresetBtn.addEventListener('click', () => {
@@ -240,6 +270,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
+    // Дропдауны и мобильное меню
     const dropdowns = document.querySelectorAll('[data-dropdown]');
     const closeAllDropdowns = (except = null) => {
         dropdowns.forEach(dd => {
@@ -432,6 +463,7 @@ document.addEventListener('DOMContentLoaded', () => {
         printBtn.addEventListener('click', () => window.print());
     }
 
+    // Интерактивная карта Якутска (MapLibre GL)
     const mapRoot = document.getElementById('yktInteractiveMap');
     const mapContainer = document.getElementById('yktMapLibreCanvas');
     const inspectorList = document.getElementById('yktMapInspectorList');
@@ -442,44 +474,174 @@ document.addEventListener('DOMContentLoaded', () => {
     const filterLink = document.getElementById('yktMapFilterLink');
 
     if (mapRoot && mapContainer && inspectorList) {
-        if (!window.maplibregl) {
-            mapContainer.innerHTML = '<div style="padding:20px;color:#fca5a5;">Не удалось загрузить модуль карты. Проверьте подключение к сети.</div>';
-        } else {
-            let items = [];
-            let districtLabels = {};
-            try {
-                items = JSON.parse(mapRoot.dataset.initiatives || '[]');
-                districtLabels = JSON.parse(mapRoot.dataset.districts || '{}');
-            } catch (e) {
-                items = [];
-                districtLabels = {};
+        let items = [];
+        let districtLabels = {};
+        try {
+            items = JSON.parse(mapRoot.dataset.initiatives || '[]');
+            districtLabels = JSON.parse(mapRoot.dataset.districts || '{}');
+        } catch (e) {
+            items = [];
+        }
+
+        const districtCoords = {
+            'tsentralny': [129.7322, 62.0281],
+            'saisarsky': [129.6985, 62.0338],
+            'stroitelny': [129.6890, 62.0430],
+            'gagarinsky': [129.7540, 62.0750],
+            'gubinsky': [129.7440, 62.0410],
+            'promyshlenny': [129.7580, 62.0210],
+            'oktyabrsky': [129.7190, 62.0180],
+            'avtodorozhny': [129.7145, 62.0110],
+            'markha': [129.6350, 62.0920],
+            'kangalassy': [129.9300, 62.3250],
+            'magan': [129.5450, 62.0950],
+            'prigorodny': [129.6920, 61.9580],
+            'tabaga': [129.6150, 61.8450],
+            'tulagino': [129.8150, 62.1750],
+            'tulagino-kildyamsky': [129.8150, 62.1750],
+            'khatassy': [129.6750, 61.9150]
+        };
+
+        const getStyleUrl = () => isLightMode()
+            ? 'https://tiles.openfreemap.org/styles/positron'
+            : 'https://tiles.openfreemap.org/styles/dark';
+
+        const escapeHtml = (str) => String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+
+        let selectedDistrict = 'all';
+        let activeIdeaId = null;
+        let markers = [];
+        let map = null;
+
+        const renderInspector = () => {
+            const filtered = selectedDistrict === 'all'
+                ? items
+                : items.filter(it => it.district === selectedDistrict);
+
+            const distName = selectedDistrict === 'all'
+                ? 'Все округа и сёла'
+                : (districtLabels[selectedDistrict] || selectedDistrict);
+
+            if (districtBadge) districtBadge.textContent = distName;
+            if (countBadge) countBadge.textContent = `${filtered.length} шт.`;
+            if (inspectorTitle) {
+                inspectorTitle.textContent = selectedDistrict === 'all'
+                    ? 'Инициативы на карте города'
+                    : `Территория: ${distName}`;
+            }
+            if (inspectorHint) {
+                inspectorHint.textContent = filtered.length > 0
+                    ? 'Выберите метку на карте или карточку ниже, чтобы открыть страницу голосования.'
+                    : 'На выбранной территории пока нет опубликованных инициатив.';
+            }
+            if (filterLink) {
+                if (selectedDistrict === 'all') {
+                    filterLink.href = 'index.php?tab=propose';
+                    filterLink.textContent = 'Предложить новую идею →';
+                } else {
+                    filterLink.href = `index.php?tab=initiatives&district=${encodeURIComponent(selectedDistrict)}`;
+                    filterLink.textContent = 'Открыть в каталоге по району →';
+                }
             }
 
-            const districtCoords = {
-                'tsentralny': [129.7322, 62.0281],
-                'saisarsky': [129.6985, 62.0338],
-                'stroitelny': [129.6890, 62.0430],
-                'gagarinsky': [129.7540, 62.0750],
-                'gubinsky': [129.7440, 62.0410],
-                'promyshlenny': [129.7580, 62.0210],
-                'oktyabrsky': [129.7190, 62.0180],
-                'avtodorozhny': [129.7145, 62.0110],
-                'markha': [129.6350, 62.0920],
-                'kangalassy': [129.9300, 62.3250],
-                'magan': [129.5450, 62.0950],
-                'prigorodny': [129.6920, 61.9580],
-                'tabaga': [129.6150, 61.8450],
-                'tulagino': [129.8150, 62.1750],
-                'tulagino-kildyamsky': [129.8150, 62.1750],
-                'khatassy': [129.6750, 61.9150]
-            };
+            if (filtered.length === 0) {
+                inspectorList.innerHTML = '<div class="ykt-mini-idea"><p>По этому району пока нет активных карточек.</p></div>';
+                return;
+            }
 
-            const getStyleUrl = () => isLightMode()
-                ? 'https://tiles.openfreemap.org/styles/positron'
-                : 'https://tiles.openfreemap.org/styles/dark';
+            inspectorList.innerHTML = filtered.map(it => {
+                const isHl = activeIdeaId === it.id ? ' is-highlighted' : '';
+                const addrHtml = it.address ? `<div class="card-addr mb-8">📍 ${escapeHtml(it.address)}</div>` : '';
+                const voteHref = Number(it.survey_id) > 0
+                    ? `index.php?tab=voting&survey=${Number(it.survey_id)}`
+                    : 'index.php?tab=initiatives';
+                return `
+                    <div class="ykt-mini-idea${isHl}" data-idea-card="${Number(it.id)}">
+                        <div class="badge-row">
+                            <span class="badge">${escapeHtml(it.district_label)}</span>
+                            ${it.category_label ? `<span class="badge badge-soft">${escapeHtml(it.category_label)}</span>` : ''}
+                        </div>
+                        <h4>${escapeHtml(it.title)}</h4>
+                        ${addrHtml}
+                        <div class="ykt-mini-foot">
+                            <span class="votes-count">👍 ${Number(it.votes) || 0}</span>
+                            <a href="${voteHref}" class="btn btn-blue btn-compact">Голосовать →</a>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        };
 
-            let map = null;
+        const renderMarkers = () => {
             try {
+                markers.forEach(m => m.remove());
+                markers = [];
+                if (!map || !window.maplibregl) return;
+                const list = Array.isArray(items) ? items : [];
+
+                // Группируем инициативы по округам (district)
+                const groupedByDistrict = new Map();
+                list.forEach(it => {
+                    if (!it) return;
+                    const distKey = it.district || 'other';
+                    if (!groupedByDistrict.has(distKey)) {
+                        groupedByDistrict.set(distKey, []);
+                    }
+                    groupedByDistrict.get(distKey).push(it);
+                });
+
+                groupedByDistrict.forEach((distItems, distKey) => {
+                    const countInDistrict = distItems.length;
+                    const base = districtCoords[distKey] || [129.7322, 62.0355];
+                    const [lon, lat] = base;
+                    const hasSelectedItem = activeIdeaId != null && distItems.some(it => it.id === activeIdeaId);
+                    const isSelectedDistrict = selectedDistrict === distKey || hasSelectedItem;
+                    const distTitle = districtLabels[distKey] || (distItems[0] && distItems[0].district_label) || distKey;
+
+                    const el = document.createElement('button');
+                    el.type = 'button';
+                    el.className = 'ykt-ml-pin' + (isSelectedDistrict ? ' is-active' : '');
+                    el.textContent = String(countInDistrict);
+                    el.title = `${distTitle}: инициатив — ${countInDistrict}`;
+
+                    el.addEventListener('click', () => {
+                        selectedDistrict = distKey;
+                        activeIdeaId = distItems[0] ? distItems[0].id : null;
+                        map.flyTo({ center: [lon, lat], zoom: 13.4 });
+                        renderMarkers();
+                        renderInspector();
+                    });
+
+                    const marker = new window.maplibregl.Marker({ element: el })
+                        .setLngLat([lon, lat])
+                        .addTo(map);
+                    markers.push(marker);
+                });
+            } catch (err) {
+                console.error('renderMarkers failed:', err);
+            }
+        };
+
+        const showMapFallback = (msg) => {
+            mapContainer.innerHTML = `<div style="padding:20px;color:#fca5a5;">${escapeHtml(msg)} <button type="button" class="btn btn-line btn-compact mt-12" id="yktMapRetryBtn">Повторить</button></div>`;
+            const retryBtn = document.getElementById('yktMapRetryBtn');
+            if (retryBtn) retryBtn.addEventListener('click', initMap);
+        };
+
+        const initMap = () => {
+            if (!window.maplibregl) {
+                showMapFallback('Не удалось загрузить библиотеку карты (проверьте доступ к CDN).');
+                return;
+            }
+            try {
+                if (map) {
+                    map.remove();
+                    map = null;
+                }
                 map = new window.maplibregl.Map({
                     container: 'yktMapLibreCanvas',
                     style: getStyleUrl(),
@@ -487,205 +649,83 @@ document.addEventListener('DOMContentLoaded', () => {
                     zoom: 11.2,
                     attributionControl: false
                 });
-            } catch (err) {
-                mapContainer.innerHTML = '<div style="padding:20px;color:#fca5a5;">Не удалось инициализировать интерактивную карту. Проверьте поддержку WebGL в браузере.</div>';
-            }
-
-            if (map) {
                 map.addControl(new window.maplibregl.NavigationControl({ showCompass: true }), 'top-right');
-                map.on('load', () => map.resize());
-                map.on('error', (err) => {
-                    console.error('MapLibre runtime error:', err && err.error ? err.error : err);
+                map.on('load', () => {
+                    map.resize();
+                    renderMarkers();
                 });
-
-                let selectedDistrict = 'all';
-                let activeIdeaId = null;
-                let markers = [];
-
-                const escapeHtml = (str) => String(str || '')
-                    .replace(/&/g, '&amp;')
-                    .replace(/</g, '&lt;')
-                    .replace(/>/g, '&gt;')
-                    .replace(/"/g, '&quot;');
-
-                const renderInspector = () => {
-                    try {
-                        const list = Array.isArray(items) ? items : [];
-                        const filtered = selectedDistrict === 'all'
-                            ? list
-                            : list.filter(it => it && it.district === selectedDistrict);
-
-                        const distName = selectedDistrict === 'all'
-                            ? 'Все округа и сёла'
-                            : (districtLabels[selectedDistrict] || selectedDistrict);
-
-                        if (districtBadge) districtBadge.textContent = distName;
-                        if (countBadge) countBadge.textContent = `${filtered.length} шт.`;
-                        if (inspectorTitle) {
-                            inspectorTitle.textContent = selectedDistrict === 'all'
-                                ? 'Инициативы на карте города'
-                                : `Территория: ${distName}`;
-                        }
-                        if (inspectorHint) {
-                            inspectorHint.textContent = filtered.length > 0
-                                ? 'Выберите метку на карте или карточку ниже, чтобы открыть страницу голосования.'
-                                : 'На выбранной территории пока нет опубликованных инициатив.';
-                        }
-                        if (filterLink) {
-                            if (selectedDistrict === 'all') {
-                                filterLink.href = 'index.php?tab=propose';
-                                filterLink.textContent = 'Предложить новую идею →';
-                            } else {
-                                filterLink.href = `index.php?tab=initiatives&district=${encodeURIComponent(selectedDistrict)}`;
-                                filterLink.textContent = 'Открыть в каталоге по району →';
-                            }
-                        }
-
-                        if (filtered.length === 0) {
-                            inspectorList.innerHTML = '<div class="ykt-mini-idea"><p>По этому району пока нет активных карточек.</p></div>';
-                            return;
-                        }
-
-                        inspectorList.innerHTML = filtered.map(it => {
-                            const isHl = activeIdeaId === it.id ? ' is-highlighted' : '';
-                            const addrHtml = it.address ? `<div class="card-addr mb-8">📍 ${escapeHtml(it.address)}</div>` : '';
-                            const voteHref = Number(it.survey_id) > 0
-                                ? `index.php?tab=voting&survey=${Number(it.survey_id)}`
-                                : 'index.php?tab=initiatives';
-                            return `
-                                <div class="ykt-mini-idea${isHl}" data-idea-card="${Number(it.id) || 0}">
-                                    <div class="badge-row">
-                                        <span class="badge">${escapeHtml(it.district_label || it.district || '')}</span>
-                                        ${it.category_label ? `<span class="badge badge-soft">${escapeHtml(it.category_label)}</span>` : ''}
-                                    </div>
-                                    <h4>${escapeHtml(it.title)}</h4>
-                                    ${addrHtml}
-                                    <div class="ykt-mini-foot">
-                                        <span class="votes-count">👍 ${Number(it.votes) || 0}</span>
-                                        <a href="${voteHref}" class="btn btn-blue btn-compact">Голосовать →</a>
-                                    </div>
-                                </div>
-                            `;
-                        }).join('');
-                    } catch (err) {
-                        console.error('renderInspector failed:', err);
-                    }
-                };
-
-const renderMarkers = () => {
-    try {
-        markers.forEach(m => m.remove());
-        markers = [];
-        const list = Array.isArray(items) ? items : [];
-
-        // Группируем инициативы по округам (district)
-        const groupedByDistrict = new Map();
-        list.forEach(it => {
-            if (!it) return;
-            const distKey = it.district || 'other';
-            if (!groupedByDistrict.has(distKey)) {
-                groupedByDistrict.set(distKey, []);
+                map.on('error', () => {
+                    renderMarkers();
+                });
+                renderMarkers();
+            } catch (err) {
+                showMapFallback('Не удалось инициализировать карту. Проверьте поддержку WebGL в браузере.');
             }
-            groupedByDistrict.get(distKey).push(it);
+        };
+
+        document.querySelectorAll('.ykt-map-mode-btn[data-map-view]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.ykt-map-mode-btn[data-map-view]').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                if (!map) return;
+                if (btn.dataset.mapView === 'city') {
+                    map.flyTo({ center: [129.725, 62.032], zoom: 13.2 });
+                } else {
+                    map.flyTo({ center: [129.7322, 62.0355], zoom: 11.2 });
+                }
+            });
         });
 
-        groupedByDistrict.forEach((distItems, distKey) => {
-            const countInDistrict = distItems.length;
-            const base = districtCoords[distKey] || [129.7322, 62.0355];
-            const [lon, lat] = base;
-            const hasSelectedItem = activeIdeaId != null && distItems.some(it => it.id === activeIdeaId);
-            const isSelectedDistrict = selectedDistrict === distKey || hasSelectedItem;
-            const distTitle = districtLabels[distKey] || (distItems[0] && distItems[0].district_label) || distKey;
-
-            const el = document.createElement('button');
-            el.type = 'button';
-            el.className = 'ykt-ml-pin' + (isSelectedDistrict ? ' is-active' : '');
-            el.textContent = String(countInDistrict);
-            el.title = `${distTitle}: инициатив — ${countInDistrict}`;
-
-            el.addEventListener('click', () => {
-                selectedDistrict = distKey;
-                activeIdeaId = distItems[0] ? distItems[0].id : null;
-                map.flyTo({ center: [lon, lat], zoom: 13.4 });
+        document.querySelectorAll('.ykt-street-chip').forEach(chip => {
+            chip.addEventListener('click', () => {
+                const isSame = chip.classList.contains('is-active');
+                document.querySelectorAll('.ykt-street-chip').forEach(c => c.classList.remove('is-active'));
+                if (isSame) {
+                    selectedDistrict = 'all';
+                    activeIdeaId = null;
+                    if (map) map.flyTo({ center: [129.7322, 62.0355], zoom: 11.2 });
+                } else {
+                    chip.classList.add('is-active');
+                    if (chip.dataset.district) selectedDistrict = chip.dataset.district;
+                    if (map && chip.dataset.center) {
+                        const parts = chip.dataset.center.split(',').map(Number);
+                        if (parts.length === 2 && !Number.isNaN(parts[0]) && !Number.isNaN(parts[1])) {
+                            map.flyTo({ center: parts, zoom: Number(chip.dataset.zoom || 13.5) });
+                        }
+                    }
+                }
                 renderMarkers();
                 renderInspector();
             });
-
-            const marker = new window.maplibregl.Marker({ element: el })
-                .setLngLat([lon, lat])
-                .addTo(map);
-            markers.push(marker);
         });
-    } catch (err) {
-        console.error('renderMarkers failed:', err);
-    }
-};
 
-                document.querySelectorAll('.ykt-map-mode-btn[data-map-view]').forEach(btn => {
-                    btn.addEventListener('click', () => {
-                        document.querySelectorAll('.ykt-map-mode-btn[data-map-view]').forEach(b => b.classList.remove('active'));
-                        btn.classList.add('active');
-                        if (btn.dataset.mapView === 'city') {
-                            map.flyTo({ center: [129.725, 62.032], zoom: 13.2 });
-                        } else {
-                            map.flyTo({ center: [129.7322, 62.0355], zoom: 11.2 });
-                        }
-                    });
-                });
-
-                document.querySelectorAll('.ykt-street-chip').forEach(chip => {
-                    chip.addEventListener('click', () => {
-                        const isSame = chip.classList.contains('is-active');
-                        document.querySelectorAll('.ykt-street-chip').forEach(c => c.classList.remove('is-active'));
-                        if (isSame) {
-                            selectedDistrict = 'all';
-                            activeIdeaId = null;
-                            map.flyTo({ center: [129.7322, 62.0355], zoom: 11.2 });
-                        } else {
-                            chip.classList.add('is-active');
-                            if (chip.dataset.district) selectedDistrict = chip.dataset.district;
-                            if (chip.dataset.center) {
-                                const parts = chip.dataset.center.split(',').map(Number);
-                                if (parts.length === 2 && !Number.isNaN(parts[0]) && !Number.isNaN(parts[1])) {
-                                    map.flyTo({ center: parts, zoom: Number(chip.dataset.zoom || 13.5) });
-                                }
-                            }
-                        }
-                        renderMarkers();
-                        renderInspector();
-                    });
-                });
-
-                const resetBtn = document.getElementById('yktMapResetBtn');
-                if (resetBtn) {
-                    resetBtn.addEventListener('click', () => {
-                        selectedDistrict = 'all';
-                        activeIdeaId = null;
-                        document.querySelectorAll('.ykt-street-chip').forEach(c => c.classList.remove('is-active'));
-                        map.flyTo({ center: [129.7322, 62.0355], zoom: 11.2 });
-                        renderMarkers();
-                        renderInspector();
-                    });
-                }
-
-                const refreshMapStyle = () => {
-                    map.setStyle(getStyleUrl());
-                    map.once('style.load', () => {
-                        map.resize();
-                        renderMarkers();
-                    });
-                };
-
-                if (btnTheme) btnTheme.addEventListener('click', refreshMapStyle);
-                if (btnThemeQuick) btnThemeQuick.addEventListener('click', refreshMapStyle);
-
+        const resetBtn = document.getElementById('yktMapResetBtn');
+        if (resetBtn) {
+            resetBtn.addEventListener('click', () => {
+                selectedDistrict = 'all';
+                activeIdeaId = null;
+                document.querySelectorAll('.ykt-street-chip').forEach(c => c.classList.remove('is-active'));
+                if (map) map.flyTo({ center: [129.7322, 62.0355], zoom: 11.2 });
                 renderMarkers();
                 renderInspector();
-            }
+            });
         }
+
+        themeListeners.push(() => {
+            if (!map) return;
+            try {
+                map.setStyle(getStyleUrl());
+                map.once('style.load', () => {
+                    map.resize();
+                    renderMarkers();
+                });
+            } catch (e) {}
+        });
+
+        initMap();
+        renderInspector();
     }
 });
-
 
 // === Виджет ИИ-поддержки (компактный и полноэкранный режимы + кнопки перехода) ===
 document.addEventListener('DOMContentLoaded', () => {
@@ -705,7 +745,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const setFullscreen = (full) => {
         widget.classList.toggle('is-fullscreen', full);
-        document.body.classList.toggle('ai-support-fs-open', full && panel && !panel.hidden);
+        document.body.classList.toggle('ai-support-fs-open', full && !panel.hidden);
         if (expandBtn) {
             expandBtn.setAttribute('aria-pressed', full ? 'true' : 'false');
             expandBtn.setAttribute('aria-label', full ? 'Свернуть в окно' : 'Развернуть на весь экран');
@@ -716,11 +756,10 @@ document.addEventListener('DOMContentLoaded', () => {
             if (icoCmp) icoCmp.hidden = !full;
         }
         if (box) box.scrollTop = box.scrollHeight;
-        if (input && panel && !panel.hidden) input.focus();
+        if (input && !panel.hidden) input.focus();
     };
 
     const setOpen = (open) => {
-        if (!panel || !toggleBtn) return;
         panel.hidden = !open;
         toggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
         if (!open) {
@@ -733,9 +772,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    if (toggleBtn && panel) {
-        toggleBtn.addEventListener('click', () => setOpen(panel.hidden));
-    }
+    toggleBtn.addEventListener('click', () => setOpen(panel.hidden));
     if (expandBtn) {
         expandBtn.addEventListener('click', () => {
             setFullscreen(!widget.classList.contains('is-fullscreen'));
@@ -749,7 +786,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && panel && !panel.hidden) {
+        if (e.key === 'Escape' && !panel.hidden) {
             if (widget.classList.contains('is-fullscreen')) {
                 setFullscreen(false);
             } else {
@@ -804,36 +841,26 @@ document.addEventListener('DOMContentLoaded', () => {
                 const a = document.createElement('a');
                 a.href = act.url;
                 a.className = 'ai-action-btn ' + (act.style === 'secondary' ? 'ai-action-btn-sec' : 'ai-action-btn-pri');
-
-                const span = document.createElement('span');
-                span.textContent = act.label;
-                a.appendChild(span);
-
-                a.insertAdjacentHTML(
-                    'beforeend',
-                    '<svg class="svg-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>'
-                );
+                a.innerHTML = `<span>${act.label}</span><svg class="svg-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>`;
                 actWrap.appendChild(a);
             });
             bubbleEl.appendChild(actWrap);
         }
-        if (box) box.scrollTop = box.scrollHeight;
+        box.scrollTop = box.scrollHeight;
     };
 
     const appendMsg = (text, cls) => {
         const div = document.createElement('div');
         div.className = 'ai-msg ' + cls;
         div.textContent = text;
-        if (box) {
-            box.appendChild(div);
-            box.scrollTop = box.scrollHeight;
-        }
+        box.appendChild(div);
+        box.scrollTop = box.scrollHeight;
         return div;
     };
 
     const askSupport = async (questionText) => {
         const q = (questionText || '').trim();
-        if (!q || !input || !sendBtn) return;
+        if (!q) return;
         appendMsg(q, 'ai-msg-user');
         input.value = '';
         input.disabled = true;
@@ -841,7 +868,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const pending = appendMsg('Печатает ответ...', 'ai-msg-bot');
 
         try {
-            const resp = await fetch('ai_support.php', {
+            const resp = await fetchWithTimeout('ai_support.php', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -851,13 +878,26 @@ document.addEventListener('DOMContentLoaded', () => {
                     message: q,
                     csrf_token: csrfToken
                 })
-            });
-            const data = await resp.json();
-            const replyText = (data && data.reply) ? data.reply : ((data && data.error) || 'Не удалось получить ответ.');
+            }, 45000);
+
+            const rawText = await resp.text();
+            let data = null;
+            try {
+                data = JSON.parse(rawText);
+            } catch (e) {
+                throw new Error(`HTTP ${resp.status}: ${rawText.slice(0, 140) || 'пустой ответ'}`);
+            }
+
+            if (!resp.ok && (!data || !data.reply)) {
+                throw new Error(data && data.error ? data.error : `HTTP ${resp.status}`);
+            }
+
+            const replyText = (data && data.reply) ? data.reply : (data && data.error ? data.error : 'Не удалось получить ответ.');
             const actions = (data && Array.isArray(data.actions)) ? data.actions : [];
             renderBotContent(pending, replyText, actions, q);
         } catch (err) {
-            pending.textContent = 'Сервис временно недоступен. Попробуйте повторить вопрос через несколько секунд.';
+            const detail = err && err.message ? ` (${err.message})` : '';
+            pending.textContent = `Сервис временно недоступен${detail}. Попробуйте повторить вопрос через несколько секунд.`;
         } finally {
             input.disabled = false;
             sendBtn.disabled = false;
@@ -865,12 +905,10 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    if (form && input) {
-        form.addEventListener('submit', (e) => {
-            e.preventDefault();
-            askSupport(input.value);
-        });
-    }
+    form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        askSupport(input.value);
+    });
 
     if (chips) {
         chips.querySelectorAll('.ai-chip').forEach((btn) => {
@@ -878,224 +916,5 @@ document.addEventListener('DOMContentLoaded', () => {
                 askSupport(btn.getAttribute('data-q') || btn.textContent);
             });
         });
-    }
-});
-
-
-// === Режим «Что, если?» и персональный разбор «А что изменится лично для меня?» ===
-document.addEventListener('DOMContentLoaded', () => {
-    const escHtml = (str) => {
-        const d = document.createElement('div');
-        d.textContent = str == null ? '' : String(str);
-        return d.innerHTML;
-    };
-
-    const wfSection = document.getElementById('whatIfDistrictSection');
-    if (wfSection) {
-        const wfForm = document.getElementById('whatIfDistrictForm');
-        const wfDist = document.getElementById('whatIfDistrict');
-        const wfStreet = document.getElementById('whatIfStreet');
-        const wfScenario = document.getElementById('whatIfScenario');
-        const wfRunBtn = document.getElementById('whatIfRunBtn');
-        const wfResult = document.getElementById('whatIfDistrictResult');
-        const csrf = wfSection.getAttribute('data-csrf') || '';
-
-        const runDistrictForecast = async () => {
-            if (!wfResult) return;
-            wfResult.hidden = false;
-            wfResult.innerHTML = '<div class="pi-loading">ИИ анализирует активные инициативы округа и строит персональный прогноз для вашего маршрута...</div>';
-            if (wfRunBtn) wfRunBtn.disabled = true;
-
-            try {
-                const resp = await fetch('ai_what_if.php', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-CSRF-Token': csrf
-                    },
-                    body: JSON.stringify({
-                        mode: 'district_forecast',
-                        district_value: wfDist ? wfDist.value : 'all',
-                        street: wfStreet ? wfStreet.value.trim() : '',
-                        scenario: wfScenario ? wfScenario.value.trim() : '',
-                        csrf_token: csrf
-                    })
-                });
-                const data = await resp.json();
-                if (!data || !data.ok) {
-                    wfResult.innerHTML = `<div class="msg msg-err">${escHtml((data && data.error) || 'Не удалось построить прогноз.')}</div>`;
-                    return;
-                }
-
-                const itemsHtml = (Array.isArray(data.items) ? data.items : []).map((it) => {
-                    const pct = Math.min(100, Math.round(((Number(it.votes_count) || 0) / Math.max(1, Number(it.quorum) || 50)) * 100));
-                    return `
-                        <article class="wf-item-card">
-                            <div class="wf-item-top">
-                                <img src="${escHtml(it.photo || 'assets/photos/placeholder_idea.svg')}" alt="${escHtml(it.title)}" class="wf-item-thumb">
-                                <div class="wf-item-meta">
-                                    <div class="badge-row mb-6">
-                                        <span class="badge">${escHtml(it.district)}</span>
-                                        <span class="badge badge-soft">${escHtml(it.address)}</span>
-                                    </div>
-                                    <h4 class="wf-item-title">${escHtml(it.title)}</h4>
-                                </div>
-                            </div>
-                            <div class="wf-item-points">
-                                <div class="wf-point">
-                                    <strong>Как это коснётся лично вас:</strong>
-                                    <span>${escHtml(it.personal_impact)}</span>
-                                </div>
-                                <div class="wf-point">
-                                    <strong>Почему важно проголосовать сейчас:</strong>
-                                    <span>${escHtml(it.why_vote_now)}</span>
-                                </div>
-                                <div class="wf-point">
-                                    <strong>Результат, если проект наберёт голоса:</strong>
-                                    <span>${escHtml(it.result_if_wins)}</span>
-                                </div>
-                            </div>
-                            <div class="wf-item-foot">
-                                <div class="wf-progress-wrap">
-                                    <div class="bar-top">
-                                        <span>Собрано голосов: <strong>${escHtml(it.votes_count)}</strong> из ${escHtml(it.quorum)}</span>
-                                        <span>${pct}%</span>
-                                    </div>
-                                    <div class="bar-bg"><div class="bar-fill" style="width:${pct}%"></div></div>
-                                </div>
-                                <div class="wf-cta-row">
-                                    <a href="${escHtml(it.vote_url)}" class="btn btn-blue btn-compact">Поддержать и получить квитанцию →</a>
-                                    <a href="poster.php?survey=${encodeURIComponent(it.survey_id)}" target="_blank" rel="noopener" class="btn btn-line btn-compact">QR-плакат</a>
-                                </div>
-                            </div>
-                        </article>
-                    `;
-                }).join('');
-
-                wfResult.innerHTML = `
-                    <div class="wf-summary-banner">
-                        <h3>${escHtml(data.headline || 'Персональный прогноз готов')}</h3>
-                        <p>${escHtml(data.summary || '')}</p>
-                    </div>
-                    <div class="wf-items-grid">${itemsHtml}</div>
-                `;
-            } catch (err) {
-                wfResult.innerHTML = '<div class="msg msg-err">Ошибка соединения при расчёте прогноза. Попробуйте ещё раз.</div>';
-            } finally {
-                if (wfRunBtn) wfRunBtn.disabled = false;
-            }
-        };
-
-        wfSection.querySelectorAll('.what-if-chip').forEach((chip) => {
-            chip.addEventListener('click', () => {
-                wfSection.querySelectorAll('.what-if-chip').forEach((c) => c.classList.remove('active'));
-                chip.classList.add('active');
-                if (wfScenario) {
-                    wfScenario.value = chip.getAttribute('data-scenario') || chip.textContent.trim();
-                }
-                runDistrictForecast();
-            });
-        });
-
-        if (wfForm) {
-            wfForm.addEventListener('submit', (e) => {
-                e.preventDefault();
-                runDistrictForecast();
-            });
-        }
-    }
-
-    const piBox = document.getElementById('personalImpactBox');
-    if (piBox) {
-        const piBody = document.getElementById('personalImpactBody');
-        const piScenario = document.getElementById('personalImpactScenario');
-        const piStart = document.getElementById('personalImpactStartBtn');
-        const piRefresh = document.getElementById('personalImpactRefreshBtn');
-        const csrf = piBox.getAttribute('data-csrf') || '';
-        const surveyId = Number(piBox.getAttribute('data-survey-id') || 0);
-        const districtVal = piBox.getAttribute('data-district') || 'all';
-
-        const setLoadingState = (isLoading) => {
-            if (piStart) piStart.disabled = isLoading;
-            if (piRefresh) piRefresh.disabled = isLoading;
-        };
-
-        const loadPersonalImpact = async () => {
-            if (!piBody || !surveyId) return;
-            piBody.innerHTML = '<div class="pi-loading">ИИ формирует персональный разбор изменений для вашей улицы и округа...</div>';
-            setLoadingState(true);
-
-            try {
-                const resp = await fetch('ai_what_if.php', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-CSRF-Token': csrf
-                    },
-                    body: JSON.stringify({
-                        mode: 'initiative_impact',
-                        survey_id: surveyId,
-                        district_value: districtVal,
-                        scenario: piScenario ? piScenario.value.trim() : '',
-                        csrf_token: csrf
-                    })
-                });
-                const data = await resp.json();
-                if (!data || !data.ok) {
-                    piBody.innerHTML = `<div class="muted-text">${escHtml((data && data.error) || 'Не удалось загрузить разбор.')}</div>`;
-                    return;
-                }
-
-                if (piStart) piStart.hidden = true;
-                if (piRefresh) piRefresh.hidden = false;
-
-                piBody.innerHTML = `
-                    <div class="pi-grid">
-                        <div class="pi-col">
-                            <div class="pi-col-label">Что поменяется на улице / в округе</div>
-                            <p>${escHtml(data.what_changes)}</p>
-                        </div>
-                        <div class="pi-col">
-                            <div class="pi-col-label">Аргументы «за» и нюансы Якутска</div>
-                            <p>${escHtml(data.pros_and_nuances)}</p>
-                        </div>
-                        <div class="pi-col">
-                            <div class="pi-col-label">Результат после набора голосов</div>
-                            <p>${escHtml(data.outcome_if_approved)}</p>
-                        </div>
-                    </div>
-                `;
-            } catch (err) {
-                piBody.innerHTML = '<div class="muted-text">Не удалось обновить персональный разбор. Попробуйте нажать «Обновить разбор».</div>';
-            } finally {
-                setLoadingState(false);
-            }
-        };
-
-        piBox.querySelectorAll('.pi-chip').forEach((chip) => {
-            chip.addEventListener('click', () => {
-                piBox.querySelectorAll('.pi-chip').forEach((c) => c.classList.remove('active'));
-                chip.classList.add('active');
-                if (piScenario) {
-                    piScenario.value = chip.getAttribute('data-scen') || chip.textContent.trim();
-                }
-                loadPersonalImpact();
-            });
-        });
-
-        if (piStart) {
-            piStart.addEventListener('click', loadPersonalImpact);
-        }
-        if (piRefresh) {
-            piRefresh.addEventListener('click', loadPersonalImpact);
-        }
-        if (piScenario) {
-            piScenario.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter') {
-                    e.preventDefault();
-                    loadPersonalImpact();
-                }
-            });
-        }
     }
 });

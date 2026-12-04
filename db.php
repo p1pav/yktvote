@@ -2,6 +2,7 @@
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/security.php';
 require_once __DIR__ . '/lang.php';
+require_once __DIR__ . '/seed_data.php';
 
 if (!function_exists('ensure_initiative_placeholder')) {
     function ensure_initiative_placeholder(): string {
@@ -17,11 +18,22 @@ if (!function_exists('ensure_initiative_placeholder')) {
 
 if (!function_exists('resolve_initiative_photo')) {
     function resolve_initiative_photo(array $row): string {
-        $raw = ltrim(trim((string)($row['photo_path'] ?? '')), '/');
+        $raw = trim((string)($row['photo_path'] ?? ''));
         if ($raw !== '' && !str_contains($raw, '..')) {
-            $abs = __DIR__ . '/' . $raw;
-            if (is_file($abs) && filesize($abs) > 0) {
-                return $raw;
+            $trimmed = ltrim($raw, '/');
+            if (str_starts_with($trimmed, 'uploads/')) {
+                $rel = $trimmed;
+                if (is_file(__DIR__ . '/' . $rel) && filesize(__DIR__ . '/' . $rel) > 0) {
+                    return '/' . $rel;
+                }
+            } else {
+                $cleanName = preg_replace('#^(?:assets/|origins/|photos/)+#i', '', $trimmed);
+                if ($cleanName !== '') {
+                    $rel = 'assets/origins/photos/' . $cleanName;
+                    if (is_file(__DIR__ . '/' . $rel) && filesize(__DIR__ . '/' . $rel) > 0) {
+                        return '/' . $rel;
+                    }
+                }
             }
         }
         $id = (int)($row['id'] ?? $row['idea_id'] ?? 0);
@@ -29,44 +41,19 @@ if (!function_exists('resolve_initiative_photo')) {
             foreach (['jpg', 'jpeg', 'png', 'webp'] as $ext) {
                 $boundRel = "uploads/idea_{$id}.{$ext}";
                 if (is_file(__DIR__ . '/' . $boundRel) && filesize(__DIR__ . '/' . $boundRel) > 0) {
-                    return $boundRel;
+                    return '/' . $boundRel;
                 }
             }
         }
-        return ensure_initiative_placeholder();
+        $placeholderRel = ensure_initiative_placeholder();
+        return '/' . ltrim($placeholderRel, '/');
     }
 }
-
-$districts = [
-    ['value' => 'tsentralny', 'label' => 'Центральный округ', 'sah' => 'Киин уокурук'],
-    ['value' => 'avtodorozhny', 'label' => 'Автодорожный округ', 'sah' => 'Автодорожнай уокурук'],
-    ['value' => 'gagarinsky', 'label' => 'Гагаринский округ', 'sah' => 'Гагаринскай уокурук'],
-    ['value' => 'gubinsky', 'label' => 'Губинский округ', 'sah' => 'Губинскай уокурук'],
-    ['value' => 'oktyabrsky', 'label' => 'Октябрьский округ', 'sah' => 'Октябрьскай уокурук'],
-    ['value' => 'promyshlenny', 'label' => 'Промышленный округ', 'sah' => 'Промышленнай уокурук'],
-    ['value' => 'saisarsky', 'label' => 'Сайсарский округ', 'sah' => 'Сайсары уокуруга'],
-    ['value' => 'stroitelny', 'label' => 'Строительный округ', 'sah' => 'Строительнай уокурук'],
-    ['value' => 'markha', 'label' => 'мкр. Марха', 'sah' => 'Марха микрооройуона'],
-    ['value' => 'khatassy', 'label' => 'с. Хатассы', 'sah' => 'Хатас нэһилиэгэ'],
-    ['value' => 'tulagino', 'label' => 'Тулагино-Кильдямский наслег', 'sah' => 'Тулагы-Киллэм нэһилиэгэ'],
-    ['value' => 'magan', 'label' => 'с. Маган', 'sah' => 'Маҕан сэлиэнньэтэ'],
-    ['value' => 'tabaga', 'label' => 'с. Табага', 'sah' => 'Табаҕа сэлиэнньэтэ'],
-    ['value' => 'kangalassy', 'label' => 'мкр. Кангалассы', 'sah' => 'Хаҥалас микрооройуона'],
-    ['value' => 'prigorodny', 'label' => 'с. Пригородное', 'sah' => 'Пригороднай сэлиэнньэ'],
-];
 
 $districtMap = [];
 foreach ($districts as $d) {
     $districtMap[$d['value']] = $d;
 }
-
-$categories = [
-    'improvement' => ['ru' => 'Благоустройство и дворы', 'sah' => 'Тиэргэни тупсарыы'],
-    'roads' => ['ru' => 'Дороги и освещение', 'sah' => 'Суоллар уонна уот'],
-    'transport' => ['ru' => 'Транспорт и остановки', 'sah' => 'Тырааныспар уонна тохтобуллар'],
-    'ecology' => ['ru' => 'Экология и озеленение', 'sah' => 'Экология уонна көҕөрдүү'],
-    'social' => ['ru' => 'Социальная среда и спорт', 'sah' => 'Уопсастыбаннай эйгэ уонна успуорт'],
-];
 
 $dataDir = __DIR__ . '/data';
 if (!is_dir($dataDir)) {
@@ -152,7 +139,6 @@ CREATE TABLE IF NOT EXISTS security_audit (
 );
 ");
 
-
 $initCols = $pdo->query("PRAGMA table_info(initiatives)")->fetchAll(PDO::FETCH_COLUMN, 1);
 if (!in_array('views_count', $initCols, true)) {
     $pdo->exec("ALTER TABLE initiatives ADD COLUMN views_count INTEGER NOT NULL DEFAULT 0");
@@ -191,57 +177,6 @@ if ($cntInit === 0) {
     foreach ($seedUsers as $su) {
         $uIns->execute($su);
     }
-
-    $seedIdeas = [
-        [
-            'Освещение во дворе дома по ул. Автодорожная, 12',
-            'Установка энергоэффективных светодиодных опор освещения вдоль внутриквартального проезда и детской площадки.',
-            'roads',
-            'avtodorozhny',
-            'ул. Автодорожная, д. 12',
-            'assets/photos/park_lights.jpg',
-            'Иванова Мария Петровна',
-            '+79142220102',
-            'approved',
-            'Поддержать установку светодиодного освещения во дворе по ул. Автодорожная, 12?'
-        ],
-        [
-            'Тёплая автобусная остановка «Сайсары» у школы №14',
-            'Обустройство закрытого тёплого павильона с электронным табло расписания маршрутов и видеонаблюдением.',
-            'transport',
-            'saisarsky',
-            'ул. Лермонтова, ост. «Сайсары»',
-            'assets/photos/yakutsk_hero.jpg',
-            'Слепцов Дьулустан Васильевич',
-            '+79142220103',
-            'approved',
-            'Одобрить строительство тёплой остановки «Сайсары» у школы №14?'
-        ],
-        [
-            'Сквер и зона отдыха на берегу озера Талое',
-            'Обновление пешеходных дорожек, установка скамеек, урн и вечерней подсветки прогулочной зоны.',
-            'improvement',
-            'tsentralny',
-            'пр. Ленина / оз. Талое',
-            'assets/photos/square_bench.jpg',
-            'Николаев Айсен Сергеевич',
-            '+79142220101',
-            'approved',
-            'Включить благоустройство прогулочной зоны у озера Талое в план работ?'
-        ],
-        [
-            'Детская и спортивная площадка в мкр. Марха',
-            'Монтаж безопасного резинового покрытия, уличных тренажёров и игрового комплекса для детей.',
-            'social',
-            'markha',
-            'мкр. Марха, ул. Советская',
-            'assets/photos/playground.jpg',
-            'Николаев Айсен Сергеевич',
-            '+79142220101',
-            'approved',
-            'Поддержать обустройство детской и спортивной площадки в мкр. Марха?'
-        ],
-    ];
 
     $iIns = $pdo->prepare("INSERT INTO initiatives (title, description, category, district_value, address_hint, photo_path, author_name, author_phone, moderation_status, moderation_note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)");
     $sIns = $pdo->prepare("INSERT INTO surveys (idea_id, question, ends_at, is_active) VALUES (?, ?, ?, 1)");

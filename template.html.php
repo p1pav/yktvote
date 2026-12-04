@@ -65,7 +65,7 @@ if (basename($_SERVER['SCRIPT_FILENAME'] ?? '') === 'template.html.php') {
     <?php
         $currentReturnUrl = 'index.php?tab=' . urlencode($activeTab) . ($activeSurveyId > 0 ? '&survey=' . $activeSurveyId : '');
         $encodedReturn = urlencode($currentReturnUrl);
-        $heroBackdrop = 'assets/photos/yakutsk_hero.jpg';
+$heroBackdrop = 'assets/origins/photos/yakutsk_hero.jpg';
     ?>
     <div class="tricolor-bar"><span></span><span></span><span></span></div>
 

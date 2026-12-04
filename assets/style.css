@@ -2312,3 +2312,11 @@ body.light-theme .ykt-map-legend {
     background: #f8fbff;
     color: #334155;
 }
+
+.hero-banner {
+    background-image: url("/assets/origins/photos/yakutsk_hero.jpg") !important;
+}
+
+.propose-side {
+    background-image: url("/assets/origins/photos/yakutsk_hero.jpg") !important;
+}
