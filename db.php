@@ -22,9 +22,8 @@ if (!function_exists('resolve_initiative_photo')) {
         if ($raw !== '' && !str_contains($raw, '..')) {
             $trimmed = ltrim($raw, '/');
             if (str_starts_with($trimmed, 'uploads/')) {
-                $rel = $trimmed;
-                if (is_file(__DIR__ . '/' . $rel) && filesize(__DIR__ . '/' . $rel) > 0) {
-                    return '/' . $rel;
+                if (is_file(__DIR__ . '/' . $trimmed) && filesize(__DIR__ . '/' . $trimmed) > 0) {
+                    return '/' . $trimmed;
                 }
             } else {
                 $cleanName = preg_replace('#^(?:assets/|origins/|photos/)+#i', '', $trimmed);
@@ -33,6 +32,9 @@ if (!function_exists('resolve_initiative_photo')) {
                     if (is_file(__DIR__ . '/' . $rel) && filesize(__DIR__ . '/' . $rel) > 0) {
                         return '/' . $rel;
                     }
+                }
+                if (is_file(__DIR__ . '/' . $trimmed) && filesize(__DIR__ . '/' . $trimmed) > 0) {
+                    return '/' . $trimmed;
                 }
             }
         }
@@ -45,8 +47,7 @@ if (!function_exists('resolve_initiative_photo')) {
                 }
             }
         }
-        $placeholderRel = ensure_initiative_placeholder();
-        return '/' . ltrim($placeholderRel, '/');
+        return '/' . ltrim(ensure_initiative_placeholder(), '/');
     }
 }
 
@@ -139,6 +140,7 @@ CREATE TABLE IF NOT EXISTS security_audit (
 );
 ");
 
+$pdo->exec("UPDATE initiatives SET photo_path = REPLACE(photo_path, 'assets/assets/', 'assets/') WHERE photo_path LIKE '%assets/assets/%'");
 $initCols = $pdo->query("PRAGMA table_info(initiatives)")->fetchAll(PDO::FETCH_COLUMN, 1);
 if (!in_array('views_count', $initCols, true)) {
     $pdo->exec("ALTER TABLE initiatives ADD COLUMN views_count INTEGER NOT NULL DEFAULT 0");

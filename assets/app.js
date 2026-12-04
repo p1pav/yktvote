@@ -1,13 +1,14 @@
+const fetchWithTimeout = (url, options = {}, timeoutMs = 10000) => {
+    if (typeof AbortController === 'undefined') {
+        return fetch(url, options);
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    return fetch(url, { ...options, signal: controller.signal })
+        .finally(() => clearTimeout(timer));
+};
+
 document.addEventListener('DOMContentLoaded', () => {
-    const fetchWithTimeout = (url, options = {}, timeoutMs = 10000) => {
-        if (typeof AbortController === 'undefined') {
-            return fetch(url, options);
-        }
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
-        return fetch(url, { ...options, signal: controller.signal })
-            .finally(() => clearTimeout(timer));
-    };
 
     // Интерактивная карусель «Активное голосование» на главной (колёсико мыши, стрелки, точки)
     const homeCarousel = document.getElementById('homeVoteCarousel');
@@ -366,7 +367,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const addrInput = document.getElementById('addressInput');
-    document.querySelectorAll('.chip-btn').forEach(btn => {
+    document.querySelectorAll('.chip-btn[data-addr]').forEach(btn => {
         btn.addEventListener('click', () => {
             if (addrInput) {
                 addrInput.value = btn.dataset.addr || '';
@@ -916,5 +917,194 @@ document.addEventListener('DOMContentLoaded', () => {
                 askSupport(btn.getAttribute('data-q') || btn.textContent);
             });
         });
+    }
+});
+
+
+// === ИИ-навигатор «Что, если?» (главная страница + карточка голосования) ===
+document.addEventListener('DOMContentLoaded', () => {
+    const escapeHtml = (s) => String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    // 1. Блок на главной странице (#whatIfDistrictSection)
+    const wiSection = document.getElementById('whatIfDistrictSection');
+    const wiForm = document.getElementById('whatIfDistrictForm');
+    const wiDistrict = document.getElementById('whatIfDistrict');
+    const wiStreet = document.getElementById('whatIfStreet');
+    const wiScenario = document.getElementById('whatIfScenario');
+    const wiRunBtn = document.getElementById('whatIfRunBtn');
+    const wiResult = document.getElementById('whatIfDistrictResult');
+
+    if (wiSection && wiForm && wiResult) {
+        const wiCsrf = wiSection.getAttribute('data-csrf') || '';
+
+        wiSection.querySelectorAll('.what-if-chip').forEach((chip) => {
+            chip.addEventListener('click', () => {
+                if (wiScenario) {
+                    wiScenario.value = chip.getAttribute('data-scenario') || chip.textContent.trim();
+                    wiScenario.focus();
+                }
+            });
+        });
+
+        wiForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const distVal = wiDistrict ? wiDistrict.value : 'all';
+            const streetVal = wiStreet ? wiStreet.value.trim() : '';
+            const scenVal = wiScenario ? wiScenario.value.trim() : '';
+
+            if (wiRunBtn) {
+                wiRunBtn.disabled = true;
+                wiRunBtn.textContent = 'Анализируем инициативы округа...';
+            }
+            wiResult.hidden = false;
+            wiResult.innerHTML = '<div class="muted-text">ИИ-навигатор подбирает инициативы под ваш маршрут и сценарий...</div>';
+
+            try {
+                const resp = await fetchWithTimeout('ai_what_if.php', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-Token': wiCsrf
+                    },
+                    body: JSON.stringify({
+                        mode: 'district_forecast',
+                        district_value: distVal,
+                        street: streetVal,
+                        scenario: scenVal,
+                        csrf_token: wiCsrf
+                    })
+                }, 40000);
+
+                const rawText = await resp.text();
+                let data = null;
+                try {
+                    data = JSON.parse(rawText);
+                } catch (err) {
+                    throw new Error(`HTTP ${resp.status}`);
+                }
+
+                if (!resp.ok || !data || !data.ok) {
+                    throw new Error((data && data.error) ? data.error : `HTTP ${resp.status}`);
+                }
+
+                const items = Array.isArray(data.items) ? data.items : [];
+                const cardsHtml = items.length > 0
+                    ? items.map((it) => {
+                        const pct = Math.min(100, Math.round(((Number(it.votes_count) || 0) / Math.max(1, Number(it.quorum) || 50)) * 100));
+                        return `
+                            <article class="what-if-item-card" style="padding:14px;border-radius:14px;border:1px solid var(--border-strong);margin-top:12px;">
+                                <div class="badge-row mb-8">
+                                    <span class="badge">${escapeHtml(it.district)}</span>
+                                    ${it.address ? `<span class="badge badge-soft">📍 ${escapeHtml(it.address)}</span>` : ''}
+                                    <span class="badge badge-soft">Голосов: ${Number(it.votes_count) || 0} из ${Number(it.quorum) || 50} (${pct}%)</span>
+                                </div>
+                                <h3 class="sub-h mb-8">${escapeHtml(it.title)}</h3>
+                                ${it.personal_impact ? `<p class="mb-8"><strong>Что изменится для вас:</strong> ${escapeHtml(it.personal_impact)}</p>` : ''}
+                                ${it.why_vote_now ? `<p class="mb-8"><strong>Почему важно сейчас:</strong> ${escapeHtml(it.why_vote_now)}</p>` : ''}
+                                ${it.result_if_wins ? `<p class="mb-12"><strong>Итог при победе:</strong> ${escapeHtml(it.result_if_wins)}</p>` : ''}
+                                <a href="${escapeHtml(it.vote_url || ('index.php?tab=voting&survey=' + (Number(it.survey_id) || 0)))}" class="btn btn-blue btn-compact">Перейти к голосованию →</a>
+                            </article>
+                        `;
+                    }).join('')
+                    : '<p class="muted-text mt-12">По выбранным параметрам активных голосований пока не найдено.</p>';
+
+                wiResult.innerHTML = `
+                    <div class="msg msg-ok mb-12">
+                        <strong>${escapeHtml(data.headline || 'Персональный прогноз готов')}</strong>
+                        ${data.summary ? `<div class="mt-4">${escapeHtml(data.summary)}</div>` : ''}
+                    </div>
+                    <div class="what-if-cards-list">${cardsHtml}</div>
+                `;
+            } catch (err) {
+                const detail = err && err.message ? ` (${escapeHtml(err.message)})` : '';
+                wiResult.innerHTML = `<div class="msg msg-err mb-0">Не удалось построить прогноз${detail}. Попробуйте ещё раз через пару секунд.</div>`;
+            } finally {
+                if (wiRunBtn) {
+                    wiRunBtn.disabled = false;
+                    wiRunBtn.textContent = 'Показать, как это коснётся лично меня →';
+                }
+            }
+        });
+    }
+
+    // 2. Блок на странице голосования (#personalImpactBox)
+    const piBox = document.getElementById('personalImpactBox');
+    const piStartBtn = document.getElementById('personalImpactStartBtn');
+    const piRefreshBtn = document.getElementById('personalImpactRefreshBtn');
+    const piInput = document.getElementById('personalImpactScenario');
+    const piBody = document.getElementById('personalImpactBody');
+
+    if (piBox && piBody) {
+        const piCsrf = piBox.getAttribute('data-csrf') || '';
+        const piSurveyId = Number(piBox.getAttribute('data-survey-id') || 0);
+        const piDistrict = piBox.getAttribute('data-district') || 'all';
+
+        piBox.querySelectorAll('.pi-chip').forEach((chip) => {
+            chip.addEventListener('click', () => {
+                if (piInput) {
+                    piInput.value = chip.getAttribute('data-scen') || chip.textContent.trim();
+                    piInput.focus();
+                }
+            });
+        });
+
+        const runPersonalImpact = async () => {
+            const scenVal = piInput ? piInput.value.trim() : '';
+            if (piStartBtn) piStartBtn.disabled = true;
+            if (piRefreshBtn) piRefreshBtn.disabled = true;
+            piBody.innerHTML = '<div class="pi-placeholder"><p class="muted-text mb-0">Анализируем, как инициатива повлияет на ваш маршрут и округ...</p></div>';
+
+            try {
+                const resp = await fetchWithTimeout('ai_what_if.php', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-Token': piCsrf
+                    },
+                    body: JSON.stringify({
+                        mode: 'initiative_impact',
+                        survey_id: piSurveyId,
+                        district_value: piDistrict,
+                        scenario: scenVal,
+                        csrf_token: piCsrf
+                    })
+                }, 40000);
+
+                const rawText = await resp.text();
+                let data = null;
+                try {
+                    data = JSON.parse(rawText);
+                } catch (err) {
+                    throw new Error(`HTTP ${resp.status}`);
+                }
+
+                if (!resp.ok || !data || !data.ok) {
+                    throw new Error((data && data.error) ? data.error : `HTTP ${resp.status}`);
+                }
+
+                piBody.innerHTML = `
+                    <div class="pi-analysis-result">
+                        ${data.what_changes ? `<p class="mb-8"><strong>Что изменится для вас:</strong> ${escapeHtml(data.what_changes)}</p>` : ''}
+                        ${data.pros_and_nuances ? `<p class="mb-8"><strong>Плюсы и практические нюансы:</strong> ${escapeHtml(data.pros_and_nuances)}</p>` : ''}
+                        ${data.outcome_if_approved ? `<p class="mb-0"><strong>Что будет после набора кворума:</strong> ${escapeHtml(data.outcome_if_approved)}</p>` : ''}
+                    </div>
+                `;
+                if (piStartBtn) piStartBtn.hidden = true;
+                if (piRefreshBtn) piRefreshBtn.hidden = false;
+            } catch (err) {
+                const detail = err && err.message ? ` (${escapeHtml(err.message)})` : '';
+                piBody.innerHTML = `<div class="msg msg-err mb-0">Не удалось выполнить ИИ-разбор${detail}. Попробуйте повторить запрос.</div>`;
+            } finally {
+                if (piStartBtn) piStartBtn.disabled = false;
+                if (piRefreshBtn) piRefreshBtn.disabled = false;
+            }
+        };
+
+        if (piStartBtn) piStartBtn.addEventListener('click', runPersonalImpact);
+        if (piRefreshBtn) piRefreshBtn.addEventListener('click', runPersonalImpact);
     }
 });

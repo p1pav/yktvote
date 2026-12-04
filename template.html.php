@@ -46,7 +46,7 @@ if (basename($_SERVER['SCRIPT_FILENAME'] ?? '') === 'template.html.php') {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= htmlspecialchars($ui['title']) ?> — <?= htmlspecialchars($ui['sub']) ?></title>
-    <link rel="stylesheet" href="assets/style.css?v=2026120320">
+    <link rel="stylesheet" href="assets/style.css?v=2026120401">
     <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
     <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 </head>
@@ -65,7 +65,7 @@ if (basename($_SERVER['SCRIPT_FILENAME'] ?? '') === 'template.html.php') {
     <?php
         $currentReturnUrl = 'index.php?tab=' . urlencode($activeTab) . ($activeSurveyId > 0 ? '&survey=' . $activeSurveyId : '');
         $encodedReturn = urlencode($currentReturnUrl);
-$heroBackdrop = 'assets/origins/photos/yakutsk_hero.jpg';
+        $heroBackdrop = '/assets/origins/photos/yakutsk_hero.jpg';
     ?>
     <div class="tricolor-bar"><span></span><span></span><span></span></div>
 
@@ -1005,6 +1005,6 @@ $heroBackdrop = 'assets/origins/photos/yakutsk_hero.jpg';
         </div>
     </footer>
 
-    <script src="assets/app.js?v=2026120320"></script>
+    <script src="assets/app.js?v=2026120401"></script>
 </body>
 </html>

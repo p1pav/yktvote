@@ -68,9 +68,10 @@ yktvote/
 │   ├── style.css
 │   └── ykt.png
 ├── data/ # первый запуск сайта создаст здесь файл БД (yktvote.sqlite)
-│   └── .htacces
+│   ├── yktvote.sqlite.example
+│   └── .htaccess
 ├── uploads/
-│   └── .htacces
+│   └── .htaccess
 ├── index.php 
 ├── db.php 
 ├── config.php
