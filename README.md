@@ -4,7 +4,7 @@
 
 **Демо: https://yktvote.ru**
 
-![demo](readmeexapmple.png)
+![demo](readmeexample.png)
 
 ## Возможности
 
